@@ -4,8 +4,8 @@ const viewport=document.querySelector('#viewport'),loading=document.querySelecto
 const minimap=document.querySelector('#minimap'),mapCtx=minimap.getContext('2d');
 const isMobile=matchMedia('(pointer: coarse)').matches||innerWidth<700;
 let renderer,scene,camera,player,playerRing,destinationMarker,quality='medium',moveTarget=null,isFollowing=true;
-let enemies=[],minions=[],towers=[],structures=[],selectedEnemy=null,projectiles=[],attackHeld=false,attackTimer=0,skillCooldowns={q:0,e:0,r:0};
-let waveTimer=0,waveNumber=1,matchObjective='Empuja el carril central';
+let enemies=[],minions=[],towers=[],structures=[],selectedEnemy=null,selectedTarget=null,projectiles=[],attackHeld=false,attackTimer=0,skillCooldowns={q:0,e:0,r:0};
+let waveTimer=0,waveNumber=1,matchObjective='Destruye el núcleo rojo',matchEnded=false;
 const playerState={hp:1000,maxHp:1000,mana:500,maxMana:500,gold:0,xp:0,level:1,respawn:0};
 let cameraOffset=new THREE.Vector3(39,57,39),lastFrame=performance.now(),fpsTime=0,fpsFrames=0,lastMapDraw=0,lastHudUpdate=0,currentFps=0;
 const keys=new Set(),raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();
@@ -76,7 +76,10 @@ function createBase(x,z,friendly){
  const crystal=new THREE.Mesh(new THREE.OctahedronGeometry(2,1),teamMat);crystal.scale.set(.7,1.9,.7);crystal.position.y=3.2;group.add(crystal);
  const halo=new THREE.Mesh(new THREE.TorusGeometry(2.7,.09,5,24),materials.gold);halo.rotation.x=Math.PI/2;halo.position.y=2.7;group.add(halo);
  for(let i=0;i<4;i++){const a=i*Math.PI/2+Math.PI/4,obelisk=new THREE.Mesh(new THREE.ConeGeometry(.7,2.3,5),materials.stoneLight);obelisk.position.set(Math.cos(a)*5.2,1.4,Math.sin(a)*5.2);group.add(obelisk);const glow=new THREE.Mesh(new THREE.OctahedronGeometry(.3),teamMat);glow.position.set(Math.cos(a)*5.2,2.8,Math.sin(a)*5.2);group.add(glow);}scene.add(group);
- for(const side of [-1,1])makeTower(x+(friendly?8:-8),z+side*5,teamMat);
+ const barBack=new THREE.Mesh(new THREE.BoxGeometry(5,.16,.08),new THREE.MeshBasicMaterial({color:0x1d2928}));barBack.position.set(0,6.1,0);group.add(barBack);
+ const barFill=new THREE.Mesh(new THREE.BoxGeometry(4.82,.09,.09),new THREE.MeshBasicMaterial({color:friendly?0x63c7d5:0xdf745f}));barFill.position.set(0,6.1,.04);group.add(barFill);
+ const base={name:friendly?'NÚCLEO DEL ALBA':'NÚCLEO ROJO',team:friendly,position:new THREE.Vector3(x,0,z),mesh:group,hp:friendly?2200:1800,maxHp:friendly?2200:1800,alive:true,kind:'base',fill:barFill};
+ group.userData.structure=base;group.traverse(o=>{o.userData.structure=base});structures.push(base);scene.add(group);
 }
 function makeTower(x,z,teamMat){const g=new THREE.Group();g.position.set(x,0,z);const pedestal=new THREE.Mesh(new THREE.CylinderGeometry(1.55,1.8,.65,7),materials.stone);pedestal.position.y=.33;g.add(pedestal);const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.9,1.28,2.35,7),materials.stoneLight);shaft.position.y=1.75;g.add(shaft);const crown=new THREE.Mesh(new THREE.ConeGeometry(1.1,1.4,7),teamMat);crown.position.y=3.55;g.add(crown);const gem=new THREE.Mesh(new THREE.OctahedronGeometry(.38),materials.gold);gem.position.y=3.7;g.add(gem);scene.add(g);}
 function createTreeInstances(){
@@ -138,38 +141,42 @@ function buildMinion(team,lane,offset){
   const bar=makeHealthBar(team);root.add(bar.back,bar.fill);
   const points=world.lanes[lane],start=team?points[0]:points[points.length-1],end=team?points[points.length-1]:points[0];
   root.position.set(start.x+(offset%3-1)*.8,0,start.z+Math.floor(offset/3)*.35);
-  const unit={team,lane,mesh:root,hp:180,maxHp:180,alive:true,respawn:0,attack:0,fill:bar.fill,progress:team?0:1,target:enemyPosition=>enemyPosition};
+  const unit={team,lane,mesh:root,hp:180,maxHp:180,alive:true,respawn:0,attack:0,fill:bar.fill,progress:team?0:1};
   root.userData.unit=unit;root.traverse(o=>{o.userData.unit=unit});minions.push(unit);scene.add(root);
 }
 function spawnWave(){
+  if(minions.filter(m=>m.alive).length>0)return;
   for(let lane=0;lane<3;lane++)for(let i=0;i<3;i++){buildMinion(true,lane,i);buildMinion(false,lane,i);}
   waveTimer=28;waveNumber++;
   document.querySelector('#matchStatus').textContent=`Oleada ${waveNumber-1} · 6 unidades por carril`;
 }
 function buildStructures(){
-  const enemyBase={name:'NÚCLEO ROJO',team:false,mesh:null,hp:1400,maxHp:1400,alive:true,kind:'base',fill:null};
-  // Use the existing base crystal by finding no direct reference: add a targetable structure marker near it.
-  const enemyMarker=new THREE.Group();enemyMarker.position.set(37,0,-29);const core=new THREE.Mesh(new THREE.OctahedronGeometry(1.4),materials.red);core.position.y=3.2;enemyMarker.add(core);scene.add(enemyMarker);enemyBase.mesh=enemyMarker;structures.push(enemyBase);
-  for(const [x,z,team] of [[-29,19,true],[29,-19,false],[37,-29,false],[-37,29,true]]){
-    const g=new THREE.Group();g.position.set(x,0,z);const matTeam=team?materials.blue:materials.red;
+  const towerPositions=[[-29,19,true],[29,-19,false]];
+  for(const [x,z,team] of towerPositions){
+    const g=new THREE.Group();g.position.set(x,0,z);
     const pedestal=new THREE.Mesh(new THREE.CylinderGeometry(1.35,1.65,.7,7),materials.stone);pedestal.position.y=.35;g.add(pedestal);
     const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.7,1.1,2.2,7),materials.stoneLight);shaft.position.y=1.75;g.add(shaft);
-    const crown=new THREE.Mesh(new THREE.ConeGeometry(.95,1.25,7),matTeam);crown.position.y=3.45;g.add(crown);scene.add(g);
-    const tower={name:team?'TORRE ALIADA':'TORRE ENEMIGA',team,mesh:g,hp:700,maxHp:700,alive:true,kind:'tower',fill:null};g.userData.structure=tower;structures.push(tower);towers.push(tower);
+    const crown=new THREE.Mesh(new THREE.ConeGeometry(.95,1.25,7),team?materials.blue:materials.red);crown.position.y=3.45;g.add(crown);
+    const barBack=new THREE.Mesh(new THREE.BoxGeometry(1.8,.12,.06),new THREE.MeshBasicMaterial({color:0x1d2928}));barBack.position.set(0,4.35,0);g.add(barBack);
+    const barFill=new THREE.Mesh(new THREE.BoxGeometry(1.72,.075,.07),new THREE.MeshBasicMaterial({color:team?0x63c7d5:0xdf745f}));barFill.position.set(0,4.35,.045);g.add(barFill);
+    scene.add(g);
+    const tower={name:team?'TORRE ALIADA':'TORRE ENEMIGA',team,mesh:g,hp:700,maxHp:700,alive:true,kind:'tower',fill:barFill};
+    g.userData.structure=tower;g.traverse(o=>{o.userData.structure=tower});structures.push(tower);towers.push(tower);
   }
 }
 function updateMinions(dt){
-  waveTimer-=dt;if(waveTimer<=0&&minions.filter(m=>m.alive).length<18)spawnWave();
+  waveTimer-=dt;if(waveTimer<=0){spawnWave();waveTimer=28;}
   for(const unit of minions){
-    if(!unit.alive){unit.respawn-=dt;if(unit.respawn<=0){unit.hp=unit.maxHp;unit.alive=true;unit.mesh.visible=true;unit.mesh.position.set(world.lanes[unit.lane][unit.team?0:world.lanes[unit.lane].length-1].x,0,world.lanes[unit.lane][unit.team?0:world.lanes[unit.lane].length-1].z);unit.fill.scale.x=1;unit.fill.position.x=0;}continue;}
-    const points=world.lanes[unit.lane],idx=unit.team?Math.min(points.length-2,Math.floor(unit.progress*(points.length-1))):Math.max(1,Math.ceil(unit.progress*(points.length-1))),targetPoint=unit.team?points[idx]:points[points.length-1-Math.floor((1-unit.progress)*(points.length-1))];
+    if(!unit.alive){unit.respawn-=dt;if(unit.respawn<=0){unit.hp=unit.maxHp;unit.alive=true;unit.mesh.visible=true;unit.progress=unit.team?0:1;unit.fill.scale.x=1;unit.fill.position.x=0;}continue;}
+    const points=world.lanes[unit.lane];unit.progress=THREE.MathUtils.clamp(unit.progress+(unit.team?1:-1)*.022*dt,0,1);
     let nearest=null,best=5.5;
-    for(const other of minions)if(other.alive&&other.team!==unit.team){const d=unit.mesh.position.distanceTo(other.mesh.position);if(d<best){best=d;nearest=other;}}
-    if(nearest){unit.attack-=dt;if(best>1.25){const dx=nearest.mesh.position.x-unit.mesh.position.x,dz=nearest.mesh.position.z-unit.mesh.position.z,l=Math.hypot(dx,dz)||1;unit.mesh.position.x+=dx/l*1.7*dt;unit.mesh.position.z+=dz/l*1.7*dt;}else if(unit.attack<=0){otherDamage(nearest,22);unit.attack=1.05;}}
-    else{const dx=targetPoint.x-unit.mesh.position.x,dz=targetPoint.z-unit.mesh.position.z,d=Math.hypot(dx,dz);if(d>.2){unit.mesh.position.x+=dx/d*1.45*dt;unit.mesh.position.z+=dz/d*1.45*dt;unit.mesh.rotation.y=Math.atan2(dx,dz);}if(unit.team)unit.progress=Math.min(1,unit.progress+0.0009*dt*100);else unit.progress=Math.max(0,unit.progress-0.0009*dt*100);}
+    for(const other of minions){if(!other.alive||other.team===unit.team)continue;const d=unit.mesh.position.distanceTo(other.mesh.position);if(d<best){best=d;nearest=other;}}
+    if(nearest){unit.attack-=dt;if(best>1.25)moveUnitToward(unit,nearest.mesh.position,1.55,dt);else if(unit.attack<=0){damageMinion(nearest,22);unit.attack=1.05;}}
+    else moveUnitToward(unit,points[Math.round(unit.progress*(points.length-1))],1.45,dt);
   }
 }
-function otherDamage(unit,amount){unit.hp=Math.max(0,unit.hp-amount);unit.fill.scale.x=Math.max(.001,unit.hp/unit.maxHp);unit.fill.position.x=-(1-unit.hp/unit.maxHp)*.52;if(unit.hp===0){unit.alive=false;unit.respawn=18;unit.mesh.visible=false;if(!unit.team){playerState.gold+=18;playerState.xp+=28;checkLevel();}}}
+function moveUnitToward(unit,target,speed,dt){const dx=target.x-unit.mesh.position.x,dz=target.z-unit.mesh.position.z,d=Math.hypot(dx,dz);if(d>.18){unit.mesh.position.x+=dx/(d||1)*speed*dt;unit.mesh.position.z+=dz/(d||1)*speed*dt;unit.mesh.rotation.y=Math.atan2(dx,dz);}}
+function damageMinion(unit,amount){if(!unit?.alive)return;unit.hp=Math.max(0,unit.hp-amount);unit.fill.scale.x=Math.max(.001,unit.hp/unit.maxHp);unit.fill.position.x=-(1-unit.hp/unit.maxHp)*.52;if(unit.hp===0){unit.alive=false;unit.respawn=18;unit.mesh.visible=false;if(unit.team===false){playerState.gold+=18;playerState.xp+=28;checkLevel();}}}
 function buildEnemies(){
   const camps=[[-28,22],[-18,10],[-8,1],[7,-5],[22,-16]];
   camps.forEach(([x,z],i)=>{
@@ -186,6 +193,13 @@ function buildEnemies(){
     root.userData.enemy=enemy;root.traverse(o=>{o.userData.enemy=enemy;});enemies.push(enemy);scene.add(root);
   });
 }
+function nearestCombatTarget(maxDistance=Infinity){
+  let result=null,best=maxDistance;
+  for(const enemy of enemies){if(!enemy.alive)continue;const d=player.position.distanceTo(enemy.mesh.position);if(d<best){best=d;result=enemy;}}
+  for(const unit of minions){if(!unit.alive||unit.team!==false)continue;const d=player.position.distanceTo(unit.mesh.position);if(d<best){best=d;result=unit;}}
+  for(const structure of structures){if(!structure.alive||structure.team!==false)continue;const pos=structure.mesh?.position||structure.position;if(pos){const d=player.position.distanceTo(pos);if(d<best&&structure.kind==='tower'){best=d;result=structure;}}}
+  return result;
+}
 function nearestEnemy(maxDistance=Infinity){
   let result=null,best=maxDistance;
   for(const enemy of enemies){if(!enemy.alive)continue;const d=player.position.distanceTo(enemy.mesh.position);if(d<best){best=d;result=enemy;}}
@@ -193,18 +207,37 @@ function nearestEnemy(maxDistance=Infinity){
 }
 function damageEnemy(enemy,amount){
   if(!enemy?.alive)return;
-  enemy.hp=Math.max(0,enemy.hp-amount);enemy.fill.scale.x=Math.max(.001,enemy.hp/enemy.maxHp);enemy.fill.position.x=-(1-enemy.hp/enemy.maxHp)*.585;
+  enemy.hp=Math.max(0,enemy.hp-amount);enemy.fill.scale.x=Math.max(.001,enemy.hp/enemy.maxHp);enemy.fill.position.x=-(1-enemy.hp/enemy.maxHp)*(.585*(enemy.fill.geometry?.parameters?.width||1.17)/1.17);
   selectedEnemy=enemy;
   if(enemy.hp===0){enemy.alive=false;enemy.respawn=12;enemy.mesh.visible=false;playerState.gold+=55;playerState.xp+=90;showToast(`ELIMINACIÓN · +55 ORO · +90 XP`);checkLevel();if(selectedEnemy===enemy)selectedEnemy=null;}
+}
+function damageCombatTarget(target,amount){
+  if(!target?.alive)return;
+  if(target.kind){
+    if(target.kind==='base'&&!target.team){const enemyTowers=towers.filter(t=>t.alive&&t.team===false);if(enemyTowers.length>0){showToast(`NUCLEO BLOQUEADO · DERRIBA UNA TORRE (${enemyTowers.length} restantes)`);return;}}
+    target.hp=Math.max(0,target.hp-amount);if(target.fill){target.fill.scale.x=Math.max(.001,target.hp/target.maxHp);target.fill.position.x=-(1-target.hp/target.maxHp)*(target.kind==='base'?2.41:.86);}
+    if(target.hp===0){target.alive=false;target.mesh.visible=false;selectedTarget=null;playerState.gold+=target.kind==='base'?500:180;showToast(target.kind==='base'?'¡VICTORIA! NÚCLEO ROJO DESTRUIDO':`${target.name} DESTRUIDA · +180 ORO`);if(target.kind==='base'&&target.team===false){endMatch(true);}}
+  }else if(target.team===undefined){damageEnemy(target,amount);}
+  else if(target.team===false){damageMinion(target,amount);}
+}
+function endMatch(victory){
+  matchEnded=true;attackHeld=false;moveTarget=null;
+  matchObjective=victory?'Victoria: núcleo rojo destruido':'Derrota: núcleo del alba destruido';
+  showToast(matchObjective);document.querySelector('#matchStatus').textContent=matchObjective;
 }
 function checkLevel(){const threshold=playerState.level*180;if(playerState.xp>=threshold&&playerState.level<18){playerState.xp-=threshold;playerState.level++;playerState.maxHp+=75;playerState.maxMana+=30;playerState.hp=Math.min(playerState.maxHp,playerState.hp+150);playerState.mana=Math.min(playerState.maxMana,playerState.mana+80);document.querySelector('#heroLevel').textContent=String(playerState.level).padStart(2,'0');showToast(`¡NIVEL ${playerState.level}! +75 VIDA MÁXIMA`);}}
 function fireProjectile(target,damage,color,speed=24){
   const mesh=new THREE.Mesh(new THREE.SphereGeometry(.22,7,6),new THREE.MeshBasicMaterial({color}));mesh.position.set(player.position.x,.95,player.position.z);scene.add(mesh);
   projectiles.push({mesh,target,damage,speed,life:2.5});
 }
+function getSelectedCombatTarget(){
+  if(selectedTarget?.alive)return selectedTarget;
+  if(selectedEnemy?.alive)return selectedEnemy;
+  return nearestCombatTarget(13);
+}
 function attack(){
-  if(playerState.respawn>0)return;
-  const target=selectedEnemy?.alive?selectedEnemy:nearestEnemy(13);if(!target){showToast('ACÉRCATE A UN OBJETIVO');return;}
+  if(matchEnded||playerState.respawn>0)return;
+  const target=getSelectedCombatTarget();if(!target){showToast('ACÉRCATE A UN OBJETIVO');return;}
   selectedEnemy=target;const distance=player.position.distanceTo(target.mesh.position);
   if(distance>10){moveTarget=target.mesh.position.clone();isFollowing=true;showToast('AVANZANDO AL OBJETIVO');return;}
   fireProjectile(target,72,0xffdf9b,31);player.rotation.y=Math.atan2(target.mesh.position.x-player.position.x,target.mesh.position.z-player.position.z);
@@ -214,7 +247,8 @@ function castSkill(which){
   const cfg={q:{cost:55,cd:4,damage:190,name:'FLECHA ASTRAL'},e:{cost:85,cd:8,damage:150,name:'LLUVIA DE ESTRELLAS'},r:{cost:180,cd:28,damage:360,name:'NOVA DEL ALBA'}}[which];
   if(skillCooldowns[which]>0){showToast(`RECARGANDO ${Math.ceil(skillCooldowns[which])} S`);return;}
   if(playerState.mana<cfg.cost){showToast('MANÁ INSUFICIENTE');return;}
-  const target=selectedEnemy?.alive?selectedEnemy:nearestEnemy(20);
+  if(matchEnded){showToast(matchObjective);return;}
+  const target=getSelectedCombatTarget();
   if(which==='q'){
     if(!target){showToast('SELECCIONA UN OBJETIVO');return;}
     if(player.position.distanceTo(target.mesh.position)>24){showToast('OBJETIVO FUERA DE ALCANCE');return;}
@@ -224,7 +258,9 @@ function castSkill(which){
     const radius=which==='r'?10:6.5;
     if(player.position.distanceTo(target.mesh.position)>25){showToast('OBJETIVO FUERA DE ALCANCE');return;}
     playerState.mana-=cfg.cost;skillCooldowns[which]=cfg.cd;showBurst(target.mesh.position,which==='r'?0xffd77f:0x83e5ff,radius);
-    enemies.forEach(enemy=>{if(enemy.alive&&enemy.mesh.position.distanceTo(target.mesh.position)<=radius)damageEnemy(enemy,cfg.damage);});
+    for(const enemy of enemies){if(enemy.alive&&enemy.mesh.position.distanceTo(target.mesh.position)<=radius)damageCombatTarget(enemy,cfg.damage);}
+    for(const unit of minions){if(unit.alive&&unit.team===false&&unit.mesh.position.distanceTo(target.mesh.position)<=radius)damageCombatTarget(unit,cfg.damage);}
+    for(const structure of structures){if(structure.alive&&structure.team===false&&structure.mesh.position.distanceTo(target.mesh.position)<=radius)damageCombatTarget(structure,cfg.damage);}
   }
   document.querySelector(`#skill${which.toUpperCase()}`).classList.add('cast');setTimeout(()=>document.querySelector(`#skill${which.toUpperCase()}`).classList.remove('cast'),180);
 }
@@ -248,19 +284,27 @@ function updateCombat(dt){
   }
   for(let i=projectiles.length-1;i>=0;i--){const p=projectiles[i];p.life-=dt;
     if(p.burst){const progress=1-Math.max(0,p.life)/.5;p.mesh.scale.setScalar(.4+progress*p.radius);p.mesh.material.opacity=Math.max(0,p.life*1.8);}
-    else if(p.target?.alive){const destination=p.target.mesh.position.clone().add(new THREE.Vector3(0,1,0)),delta=destination.sub(p.mesh.position),dist=delta.length();if(dist<.65){damageEnemy(p.target,p.damage);p.life=0;}else p.mesh.position.addScaledVector(delta.normalize(),p.speed*dt);}
+    else if(p.target?.alive){const destination=(p.target.mesh?.position||p.target.position).clone().add(new THREE.Vector3(0,1,0)),delta=destination.sub(p.mesh.position),dist=delta.length();if(dist<.65){damageCombatTarget(p.target,p.damage);p.life=0;}else p.mesh.position.addScaledVector(delta.normalize(),p.speed*dt);}
     else p.life=0;
     if(p.life<=0){scene.remove(p.mesh);p.mesh.geometry.dispose();p.mesh.material.dispose();projectiles.splice(i,1);}
   }
+  for(const base of structures.filter(s=>s.kind==='base'&&!s.team&&!s.alive)){}
+  const alliedCore=structures.find(s=>s.kind==='base'&&s.team);
+  if(alliedCore&&!alliedCore.alive&&!matchEnded)endMatch(false);
+  if(matchEnded){attackHeld=false;}
   if(performance.now()-lastHudUpdate>100){updateCombatHud();lastHudUpdate=performance.now();}
 }
 function updateCombatHud(){
   document.querySelector('#playerHpBar').style.width=`${playerState.hp/playerState.maxHp*100}%`;
   document.querySelector('#playerManaBar').style.width=`${playerState.mana/playerState.maxMana*100}%`;
-  const target=selectedEnemy?.alive?selectedEnemy:null;
-  document.querySelector('#targetName').textContent=target?target.name.toUpperCase():'SIN OBJETIVO';
+  document.querySelector('#playerHpText').textContent=`${Math.ceil(playerState.hp)} / ${playerState.maxHp}`;
+  document.querySelector('#playerManaText').textContent=`${Math.floor(playerState.mana)} / ${playerState.maxMana}`;
+  const target=selectedTarget?.alive?selectedTarget:(selectedEnemy?.alive?selectedEnemy:null);
+  document.querySelector('#targetName').textContent=target?(target.name+' · '+Math.ceil(target.hp)+'/'+target.maxHp).toUpperCase():'SIN OBJETIVO';
   document.querySelector('#targetHpBar').style.width=target?`${target.hp/target.maxHp*100}%`:'0%';
   document.querySelector('#playerStats').textContent=`${Math.ceil(playerState.hp)} HP · ${Math.floor(playerState.mana)} MANÁ · ${playerState.gold} ORO`;
+  document.querySelector('#matchStatus').textContent=`Oleada ${waveNumber-1} · ${minions.filter(m=>m.alive).length} unidades activas · Bases ${structures.filter(s=>s.kind==='base').map(s=>s.alive?'OK':'CAÍDA').join(' / ')}`;
+  document.querySelector('#matchObjective').textContent=matchObjective;
   const status=document.querySelector('#combatStatus');status.classList.toggle('has-target',!!target);
 }
 
@@ -275,7 +319,11 @@ function bindControls() {
     pointer.x=(e.clientX/innerWidth)*2-1; pointer.y=-(e.clientY/innerHeight)*2+1;
     raycaster.setFromCamera(pointer,camera);
     const hitEnemies=raycaster.intersectObjects(enemies.filter(enemy=>enemy.alive).map(enemy=>enemy.mesh),true);
-    if(hitEnemies.length){selectedEnemy=hitEnemies[0].object.userData.enemy||hitEnemies[0].object.parent?.userData.enemy;showToast(selectedEnemy?.name||'OBJETIVO SELECCIONADO');return;}
+    if(hitEnemies.length){selectedEnemy=hitEnemies[0].object.userData.enemy||hitEnemies[0].object.parent?.userData.enemy;selectedTarget=selectedEnemy;showToast(selectedEnemy?.name||'OBJETIVO SELECCIONADO');return;}
+    const hitMinions=raycaster.intersectObjects(minions.filter(unit=>unit.alive).map(unit=>unit.mesh),true);
+    if(hitMinions.length){const unit=hitMinions[0].object.userData.unit||hitMinions[0].object.parent?.userData.unit;if(unit){selectedTarget=unit.team?null:unit;selectedEnemy=null;showToast(unit.team?'MINIÓN ALIADO':'MINIÓN ENEMIGO');return;}}
+    const hitStructures=raycaster.intersectObjects(structures.filter(s=>s.alive&&s.mesh).map(s=>s.mesh),true);
+    if(hitStructures.length){const found=hitStructures[0].object.userData.structure||hitStructures[0].object.parent?.userData.structure;if(found){selectedTarget=found.team?null:found;selectedEnemy=null;showToast(found.name);return;}}
     const point=new THREE.Vector3();
     if(raycaster.ray.intersectPlane(groundPlane,point)) setDestination(point.x,point.z);
   });
@@ -389,6 +437,8 @@ function drawMinimap() {
   mapCtx.strokeStyle='#347e83';mapCtx.lineWidth=7;mapCtx.beginPath();mapCtx.moveTo(px(-58),py(5));mapCtx.bezierCurveTo(px(-22),py(-2),px(22),py(4),px(58),py(-5));mapCtx.stroke();
   const paths=[[[-48,34],[-17,15],[0,5],[18,-8],[48,-34]],[[-49,8],[-15,6],[18,-4],[49,-15]],[[-49,40],[-17,34],[0,24],[19,11],[48,-29]]];
   paths.forEach(path=>{mapCtx.beginPath();path.forEach(([x,z],i)=>i?mapCtx.lineTo(px(x),py(z)):mapCtx.moveTo(px(x),py(z)));mapCtx.strokeStyle='#d0c4a0';mapCtx.lineWidth=3;mapCtx.stroke();mapCtx.strokeStyle='#827e6c';mapCtx.lineWidth=1;mapCtx.stroke();});
+  structures.filter(s=>s.alive).forEach(s=>{const pos=s.position||s.mesh?.position;if(pos){mapCtx.fillStyle=s.team?'#67c2cf':'#df745f';mapCtx.beginPath();mapCtx.arc(px(pos.x),py(pos.z),s.kind==='base'?6:4,0,Math.PI*2);mapCtx.fill();}});
+  minions.filter(m=>m.alive).forEach(m=>{mapCtx.fillStyle=m.team?'#86d0d7':'#d87567';mapCtx.beginPath();mapCtx.arc(px(m.mesh.position.x),py(m.mesh.position.z),2,0,Math.PI*2);mapCtx.fill();});
   [[-37,29,'#8bd0dd'],[37,-29,'#df8a77']].forEach(([x,z,c])=>{mapCtx.fillStyle=c;mapCtx.beginPath();mapCtx.arc(px(x),py(z),5,0,Math.PI*2);mapCtx.fill();});
   if(player){mapCtx.fillStyle='#fff0ac';mapCtx.strokeStyle='#fff';mapCtx.lineWidth=1;mapCtx.beginPath();mapCtx.arc(px(player.position.x),py(player.position.z),4,0,Math.PI*2);mapCtx.fill();mapCtx.stroke();}
 }
