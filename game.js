@@ -4,7 +4,8 @@ const viewport=document.querySelector('#viewport'),loading=document.querySelecto
 const minimap=document.querySelector('#minimap'),mapCtx=minimap.getContext('2d');
 const isMobile=matchMedia('(pointer: coarse)').matches||innerWidth<700;
 let renderer,scene,camera,player,playerRing,destinationMarker,quality='medium',moveTarget=null,isFollowing=true;
-let enemies=[],selectedEnemy=null,projectiles=[],attackHeld=false,attackTimer=0,skillCooldowns={q:0,e:0,r:0};
+let enemies=[],minions=[],towers=[],structures=[],selectedEnemy=null,projectiles=[],attackHeld=false,attackTimer=0,skillCooldowns={q:0,e:0,r:0};
+let waveTimer=0,waveNumber=1,matchObjective='Empuja el carril central';
 const playerState={hp:1000,maxHp:1000,mana:500,maxMana:500,gold:0,xp:0,level:1,respawn:0};
 let cameraOffset=new THREE.Vector3(39,57,39),lastFrame=performance.now(),fpsTime=0,fpsFrames=0,lastMapDraw=0,lastHudUpdate=0,currentFps=0;
 const keys=new Set(),raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();
@@ -20,7 +21,7 @@ const materials={
 try{
  init();buildWorld();player=buildHero();scene.add(player);player.position.set(-37,0,29);
  playerRing=makeRing(1.18,.055,0xead493,.78);playerRing.position.y=.07;player.add(playerRing);
- destinationMarker=makeDestination();scene.add(destinationMarker);buildEnemies();bindControls();resize();
+ destinationMarker=makeDestination();scene.add(destinationMarker);buildEnemies();buildStructures();spawnWave();bindControls();resize();
  window.addEventListener('resize',resize,{passive:true});requestAnimationFrame(animate);
  camera.position.set(player.position.x+cameraOffset.x,cameraOffset.y,player.position.z+cameraOffset.z);camera.lookAt(player.position.x,.4,player.position.z);
  setTimeout(()=>loading.classList.add('hidden'),450);setTimeout(()=>loading.remove(),1100);
@@ -124,6 +125,51 @@ function makeDestination() {
   marker.visible=false; marker.userData.ring=ring; marker.userData.crystal=crystal; return marker;
 }
 
+function makeHealthBar(team){
+  const back=new THREE.Mesh(new THREE.BoxGeometry(1.12,.13,.06),new THREE.MeshBasicMaterial({color:0x1d2928}));back.position.set(0,2.15,0);
+  const fill=new THREE.Mesh(new THREE.BoxGeometry(1.04,.075,.07),new THREE.MeshBasicMaterial({color:team?'#63c7d5':'#df745f'}));fill.position.set(0,2.15,.045);
+  return {back,fill};
+}
+function buildMinion(team,lane,offset){
+  const root=new THREE.Group();const teamMat=team?materials.blue:materials.red;
+  const body=new THREE.Mesh(new THREE.CapsuleGeometry(.28,.48,2,6),teamMat);body.position.y=.78;root.add(body);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(.22,6,5),team===true?mat('#a9cbbb'):mat('#d2a091'));head.position.y=1.36;root.add(head);
+  const ring=makeRing(.42,.035,team?0x77ceda:0xe27b69,.9);ring.position.y=.04;root.add(ring);
+  const bar=makeHealthBar(team);root.add(bar.back,bar.fill);
+  const points=world.lanes[lane],start=team?points[0]:points[points.length-1],end=team?points[points.length-1]:points[0];
+  root.position.set(start.x+(offset%3-1)*.8,0,start.z+Math.floor(offset/3)*.35);
+  const unit={team,lane,mesh:root,hp:180,maxHp:180,alive:true,respawn:0,attack:0,fill:bar.fill,progress:team?0:1,target:enemyPosition=>enemyPosition};
+  root.userData.unit=unit;root.traverse(o=>{o.userData.unit=unit});minions.push(unit);scene.add(root);
+}
+function spawnWave(){
+  for(let lane=0;lane<3;lane++)for(let i=0;i<3;i++){buildMinion(true,lane,i);buildMinion(false,lane,i);}
+  waveTimer=28;waveNumber++;
+  document.querySelector('#matchStatus').textContent=`Oleada ${waveNumber-1} · 6 unidades por carril`;
+}
+function buildStructures(){
+  const enemyBase={name:'NÚCLEO ROJO',team:false,mesh:null,hp:1400,maxHp:1400,alive:true,kind:'base',fill:null};
+  // Use the existing base crystal by finding no direct reference: add a targetable structure marker near it.
+  const enemyMarker=new THREE.Group();enemyMarker.position.set(37,0,-29);const core=new THREE.Mesh(new THREE.OctahedronGeometry(1.4),materials.red);core.position.y=3.2;enemyMarker.add(core);scene.add(enemyMarker);enemyBase.mesh=enemyMarker;structures.push(enemyBase);
+  for(const [x,z,team] of [[-29,19,true],[29,-19,false],[37,-29,false],[-37,29,true]]){
+    const g=new THREE.Group();g.position.set(x,0,z);const matTeam=team?materials.blue:materials.red;
+    const pedestal=new THREE.Mesh(new THREE.CylinderGeometry(1.35,1.65,.7,7),materials.stone);pedestal.position.y=.35;g.add(pedestal);
+    const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.7,1.1,2.2,7),materials.stoneLight);shaft.position.y=1.75;g.add(shaft);
+    const crown=new THREE.Mesh(new THREE.ConeGeometry(.95,1.25,7),matTeam);crown.position.y=3.45;g.add(crown);scene.add(g);
+    const tower={name:team?'TORRE ALIADA':'TORRE ENEMIGA',team,mesh:g,hp:700,maxHp:700,alive:true,kind:'tower',fill:null};g.userData.structure=tower;structures.push(tower);towers.push(tower);
+  }
+}
+function updateMinions(dt){
+  waveTimer-=dt;if(waveTimer<=0&&minions.filter(m=>m.alive).length<18)spawnWave();
+  for(const unit of minions){
+    if(!unit.alive){unit.respawn-=dt;if(unit.respawn<=0){unit.hp=unit.maxHp;unit.alive=true;unit.mesh.visible=true;unit.mesh.position.set(world.lanes[unit.lane][unit.team?0:world.lanes[unit.lane].length-1].x,0,world.lanes[unit.lane][unit.team?0:world.lanes[unit.lane].length-1].z);unit.fill.scale.x=1;unit.fill.position.x=0;}continue;}
+    const points=world.lanes[unit.lane],idx=unit.team?Math.min(points.length-2,Math.floor(unit.progress*(points.length-1))):Math.max(1,Math.ceil(unit.progress*(points.length-1))),targetPoint=unit.team?points[idx]:points[points.length-1-Math.floor((1-unit.progress)*(points.length-1))];
+    let nearest=null,best=5.5;
+    for(const other of minions)if(other.alive&&other.team!==unit.team){const d=unit.mesh.position.distanceTo(other.mesh.position);if(d<best){best=d;nearest=other;}}
+    if(nearest){unit.attack-=dt;if(best>1.25){const dx=nearest.mesh.position.x-unit.mesh.position.x,dz=nearest.mesh.position.z-unit.mesh.position.z,l=Math.hypot(dx,dz)||1;unit.mesh.position.x+=dx/l*1.7*dt;unit.mesh.position.z+=dz/l*1.7*dt;}else if(unit.attack<=0){otherDamage(nearest,22);unit.attack=1.05;}}
+    else{const dx=targetPoint.x-unit.mesh.position.x,dz=targetPoint.z-unit.mesh.position.z,d=Math.hypot(dx,dz);if(d>.2){unit.mesh.position.x+=dx/d*1.45*dt;unit.mesh.position.z+=dz/d*1.45*dt;unit.mesh.rotation.y=Math.atan2(dx,dz);}if(unit.team)unit.progress=Math.min(1,unit.progress+0.0009*dt*100);else unit.progress=Math.max(0,unit.progress-0.0009*dt*100);}
+  }
+}
+function otherDamage(unit,amount){unit.hp=Math.max(0,unit.hp-amount);unit.fill.scale.x=Math.max(.001,unit.hp/unit.maxHp);unit.fill.position.x=-(1-unit.hp/unit.maxHp)*.52;if(unit.hp===0){unit.alive=false;unit.respawn=18;unit.mesh.visible=false;if(!unit.team){playerState.gold+=18;playerState.xp+=28;checkLevel();}}}
 function buildEnemies(){
   const camps=[[-28,22],[-18,10],[-8,1],[7,-5],[22,-16]];
   camps.forEach(([x,z],i)=>{
@@ -188,6 +234,7 @@ function showBurst(position,color,radius){
 function updateCombat(dt){
   Object.keys(skillCooldowns).forEach(k=>{skillCooldowns[k]=Math.max(0,skillCooldowns[k]-dt);const button=document.querySelector(`#skill${k.toUpperCase()}`);button.classList.toggle('cooldown',skillCooldowns[k]>0);button.querySelector('i').textContent=skillCooldowns[k]>0?Math.ceil(skillCooldowns[k]):'';});
   playerState.mana=Math.min(playerState.maxMana,playerState.mana+8*dt);
+  updateMinions(dt);
   if(attackHeld){attackTimer-=dt;if(attackTimer<=0){attack();attackTimer=.72;}}
   for(const enemy of enemies){
     if(!enemy.alive){enemy.respawn-=dt;if(enemy.respawn<=0){enemy.hp=enemy.maxHp;enemy.alive=true;enemy.mesh.visible=true;enemy.mesh.position.set(enemy.homeX,0,enemy.homeZ);enemy.aggro=false;}continue;}

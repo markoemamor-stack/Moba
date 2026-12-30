@@ -20,17 +20,20 @@
         <div class="phase-tag"><i></i> CAMPO DE ENTRENAMIENTO <span>· FASE 01</span></div>
         <div class="top-actions"><span class="perf"><i></i><b id="fps">--</b> FPS</span><button id="qualityBtn" class="icon-button" title="Cambiar calidad gráfica" aria-label="Cambiar calidad gráfica">◈</button></div>
       </header>
-      <section class="hero-card">
+      <section class="hero-card" aria-label="Estado de Lyra">
         <div class="hero-avatar"><span>✧</span></div>
         <div class="hero-info"><b>LYRA</b><small>VIGÍA DEL ALBA <i>·</i> TIRADORA</small></div>
         <div class="hero-level"><small>NIVEL</small><b id="heroLevel">01</b></div>
-        <div class="hero-bars"><div class="bar hp"><i id="playerHpBar"></i></div><div class="bar mana"><i id="playerManaBar"></i></div></div>
+        <div class="hero-bars">
+          <div class="bar hp"><i id="playerHpBar"></i><b id="playerHpText">1000 / 1000</b></div>
+          <div class="bar mana"><i id="playerManaBar"></i><b id="playerManaText">500 / 500</b></div>
+        </div>
       </section>
       <div class="combat-status" id="combatStatus" aria-live="polite"><b id="targetName">SIN OBJETIVO</b><span><i id="targetHpBar"></i></span><small id="playerStats">1000 HP · 500 MANÁ · 0 ORO</small></div>
       <div class="map-label label-north">BOSQUE DE LOS ANTIGUOS</div>
       <div class="map-label label-mid">RÍO ASTRAL</div>
       <div class="map-label label-base">BASTIÓN DEL ALBA</div>
-      <div class="objective-pill"><span class="objective-gem">◆</span><span><b>Exploración libre</b><small>El campo aguarda, guardiana.</small></span></div>
+      <div class="objective-pill"><span class="objective-gem">◆</span><span><b id="matchObjective">Empuja el carril central</b><small id="matchStatus">Oleada 1 · Base enemiga intacta</small></span></div>
       <aside class="minimap-wrap"><div class="minimap-title">CAMPO DE BATALLA <span>N</span></div><canvas id="minimap" width="180" height="130"></canvas><div class="map-legend"><i></i> Tú <span>·</span> <b>3 carriles</b></div></aside>
       <div class="center-hint" id="centerHint"><span>✦</span> Toca el terreno para moverte</div>
       <div class="controls-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>mover</span><span class="hint-divider">·</span><span>clic en el terreno</span></div>
