@@ -4,7 +4,9 @@ const viewport=document.querySelector('#viewport'),loading=document.querySelecto
 const minimap=document.querySelector('#minimap'),mapCtx=minimap.getContext('2d');
 const isMobile=matchMedia('(pointer: coarse)').matches||innerWidth<700;
 let renderer,scene,camera,player,playerRing,destinationMarker,quality='medium',moveTarget=null,isFollowing=true;
-let cameraOffset=new THREE.Vector3(39,57,39),lastFrame=performance.now(),fpsTime=0,fpsFrames=0,lastMapDraw=0;
+let enemies=[],selectedEnemy=null,projectiles=[],attackHeld=false,attackTimer=0,skillCooldowns={q:0,e:0,r:0};
+const playerState={hp:1000,maxHp:1000,mana:500,maxMana:500,gold:0,xp:0,level:1,respawn:0};
+let cameraOffset=new THREE.Vector3(39,57,39),lastFrame=performance.now(),fpsTime=0,fpsFrames=0,lastMapDraw=0,lastHudUpdate=0,currentFps=0;
 const keys=new Set(),raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();
 const groundPlane=new THREE.Plane(new THREE.Vector3(0,1,0),0),mapBounds={minX:-54,maxX:54,minZ:-43,maxZ:43};
 const world={trees:[],lanes:[]},tmp=new THREE.Object3D();
@@ -18,7 +20,7 @@ const materials={
 try{
  init();buildWorld();player=buildHero();scene.add(player);player.position.set(-37,0,29);
  playerRing=makeRing(1.18,.055,0xead493,.78);playerRing.position.y=.07;player.add(playerRing);
- destinationMarker=makeDestination();scene.add(destinationMarker);bindControls();resize();
+ destinationMarker=makeDestination();scene.add(destinationMarker);buildEnemies();bindControls();resize();
  window.addEventListener('resize',resize,{passive:true});requestAnimationFrame(animate);
  camera.position.set(player.position.x+cameraOffset.x,cameraOffset.y,player.position.z+cameraOffset.z);camera.lookAt(player.position.x,.4,player.position.z);
  setTimeout(()=>loading.classList.add('hidden'),450);setTimeout(()=>loading.remove(),1100);
@@ -122,6 +124,99 @@ function makeDestination() {
   marker.visible=false; marker.userData.ring=ring; marker.userData.crystal=crystal; return marker;
 }
 
+function buildEnemies(){
+  const camps=[[-28,22],[-18,10],[-8,1],[7,-5],[22,-16]];
+  camps.forEach(([x,z],i)=>{
+    const root=new THREE.Group();root.position.set(x,0,z);root.userData.enemyIndex=i;
+    const bodyMat=mat(i%2?'#9c5b50':'#925e48'),armor=mat('#55464a'),skin=mat('#c58f70');
+    const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.55,.72,2,6),bodyMat);torso.position.y=1.12;root.add(torso);
+    const head=new THREE.Mesh(new THREE.SphereGeometry(.38,7,6),skin);head.position.y=2;root.add(head);
+    const helm=new THREE.Mesh(new THREE.ConeGeometry(.48,.65,5),armor);helm.position.y=2.35;root.add(helm);
+    const weapon=new THREE.Mesh(new THREE.BoxGeometry(.16,1.55,.18),materials.stoneLight);weapon.position.set(.73,1.13,.05);weapon.rotation.z=-.22;root.add(weapon);
+    const ring=makeRing(.92,.055,0xd3695c,.85);ring.position.y=.05;root.add(ring);
+    const back=new THREE.Mesh(new THREE.BoxGeometry(1.25,.13,.06),new THREE.MeshBasicMaterial({color:0x291c1c}));back.position.set(0,2.95,0);root.add(back);
+    const fill=new THREE.Mesh(new THREE.BoxGeometry(1.17,.075,.07),new THREE.MeshBasicMaterial({color:0xe86d5a}));fill.position.set(0,2.95,.045);root.add(fill);
+    const enemy={name:['Caminante umbrío','Guardia carmesí','Acechador astral','Vigía del eclipse','Coloso errante'][i],mesh:root,hp:620,maxHp:620,alive:true,respawn:0,attack:0,fill,x,z,homeX:x,homeZ:z,aggro:false};
+    root.userData.enemy=enemy;root.traverse(o=>{o.userData.enemy=enemy;});enemies.push(enemy);scene.add(root);
+  });
+}
+function nearestEnemy(maxDistance=Infinity){
+  let result=null,best=maxDistance;
+  for(const enemy of enemies){if(!enemy.alive)continue;const d=player.position.distanceTo(enemy.mesh.position);if(d<best){best=d;result=enemy;}}
+  return result;
+}
+function damageEnemy(enemy,amount){
+  if(!enemy?.alive)return;
+  enemy.hp=Math.max(0,enemy.hp-amount);enemy.fill.scale.x=Math.max(.001,enemy.hp/enemy.maxHp);enemy.fill.position.x=-(1-enemy.hp/enemy.maxHp)*.585;
+  selectedEnemy=enemy;
+  if(enemy.hp===0){enemy.alive=false;enemy.respawn=12;enemy.mesh.visible=false;playerState.gold+=55;playerState.xp+=90;showToast(`ELIMINACIÓN · +55 ORO · +90 XP`);checkLevel();if(selectedEnemy===enemy)selectedEnemy=null;}
+}
+function checkLevel(){const threshold=playerState.level*180;if(playerState.xp>=threshold&&playerState.level<18){playerState.xp-=threshold;playerState.level++;playerState.maxHp+=75;playerState.maxMana+=30;playerState.hp=Math.min(playerState.maxHp,playerState.hp+150);playerState.mana=Math.min(playerState.maxMana,playerState.mana+80);document.querySelector('#heroLevel').textContent=String(playerState.level).padStart(2,'0');showToast(`¡NIVEL ${playerState.level}! +75 VIDA MÁXIMA`);}}
+function fireProjectile(target,damage,color,speed=24){
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(.22,7,6),new THREE.MeshBasicMaterial({color}));mesh.position.set(player.position.x,.95,player.position.z);scene.add(mesh);
+  projectiles.push({mesh,target,damage,speed,life:2.5});
+}
+function attack(){
+  if(playerState.respawn>0)return;
+  const target=selectedEnemy?.alive?selectedEnemy:nearestEnemy(13);if(!target){showToast('ACÉRCATE A UN OBJETIVO');return;}
+  selectedEnemy=target;const distance=player.position.distanceTo(target.mesh.position);
+  if(distance>10){moveTarget=target.mesh.position.clone();isFollowing=true;showToast('AVANZANDO AL OBJETIVO');return;}
+  fireProjectile(target,72,0xffdf9b,31);player.rotation.y=Math.atan2(target.mesh.position.x-player.position.x,target.mesh.position.z-player.position.z);
+}
+function castSkill(which){
+  if(playerState.respawn>0)return;
+  const cfg={q:{cost:55,cd:4,damage:190,name:'FLECHA ASTRAL'},e:{cost:85,cd:8,damage:150,name:'LLUVIA DE ESTRELLAS'},r:{cost:180,cd:28,damage:360,name:'NOVA DEL ALBA'}}[which];
+  if(skillCooldowns[which]>0){showToast(`RECARGANDO ${Math.ceil(skillCooldowns[which])} S`);return;}
+  if(playerState.mana<cfg.cost){showToast('MANÁ INSUFICIENTE');return;}
+  const target=selectedEnemy?.alive?selectedEnemy:nearestEnemy(20);
+  if(which==='q'){
+    if(!target){showToast('SELECCIONA UN OBJETIVO');return;}
+    if(player.position.distanceTo(target.mesh.position)>24){showToast('OBJETIVO FUERA DE ALCANCE');return;}
+    playerState.mana-=cfg.cost;skillCooldowns.q=cfg.cd;fireProjectile(target,cfg.damage,0x8deaff,36);
+  }else{
+    if(!target){showToast('NO HAY ENEMIGOS CERCA');return;}
+    const radius=which==='r'?10:6.5;
+    if(player.position.distanceTo(target.mesh.position)>25){showToast('OBJETIVO FUERA DE ALCANCE');return;}
+    playerState.mana-=cfg.cost;skillCooldowns[which]=cfg.cd;showBurst(target.mesh.position,which==='r'?0xffd77f:0x83e5ff,radius);
+    enemies.forEach(enemy=>{if(enemy.alive&&enemy.mesh.position.distanceTo(target.mesh.position)<=radius)damageEnemy(enemy,cfg.damage);});
+  }
+  document.querySelector(`#skill${which.toUpperCase()}`).classList.add('cast');setTimeout(()=>document.querySelector(`#skill${which.toUpperCase()}`).classList.remove('cast'),180);
+}
+function showBurst(position,color,radius){
+  const mesh=new THREE.Mesh(new THREE.TorusGeometry(1,.14,5,24),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.9,depthWrite:false}));mesh.rotation.x=Math.PI/2;mesh.position.set(position.x,.22,position.z);scene.add(mesh);projectiles.push({mesh,life:.5,burst:true,radius});
+}
+function updateCombat(dt){
+  Object.keys(skillCooldowns).forEach(k=>{skillCooldowns[k]=Math.max(0,skillCooldowns[k]-dt);const button=document.querySelector(`#skill${k.toUpperCase()}`);button.classList.toggle('cooldown',skillCooldowns[k]>0);button.querySelector('i').textContent=skillCooldowns[k]>0?Math.ceil(skillCooldowns[k]):'';});
+  playerState.mana=Math.min(playerState.maxMana,playerState.mana+8*dt);
+  if(attackHeld){attackTimer-=dt;if(attackTimer<=0){attack();attackTimer=.72;}}
+  for(const enemy of enemies){
+    if(!enemy.alive){enemy.respawn-=dt;if(enemy.respawn<=0){enemy.hp=enemy.maxHp;enemy.alive=true;enemy.mesh.visible=true;enemy.mesh.position.set(enemy.homeX,0,enemy.homeZ);enemy.aggro=false;}continue;}
+    const dx=player.position.x-enemy.mesh.position.x,dz=player.position.z-enemy.mesh.position.z,d=Math.hypot(dx,dz);
+    if(d<15)enemy.aggro=true;else if(d>23)enemy.aggro=false;
+    if(enemy.aggro){
+      enemy.attack-=dt;
+      if(d>4.2){const step=Math.min(2.7*dt,d-4.2);enemy.mesh.position.x+=dx/d*step;enemy.mesh.position.z+=dz/d*step;enemy.mesh.rotation.y=Math.atan2(dx,dz);}
+      else if(enemy.attack<=0&&playerState.respawn<=0){playerState.hp=Math.max(0,playerState.hp-48);enemy.attack=1.35;if(playerState.hp===0){playerState.respawn=5;moveTarget=null;player.position.set(-37,0,29);playerState.hp=playerState.maxHp;playerState.mana=playerState.maxMana;showToast('HAS CAÍDO · REAPARECES EN LA BASE');}}
+    }
+  }
+  for(let i=projectiles.length-1;i>=0;i--){const p=projectiles[i];p.life-=dt;
+    if(p.burst){const progress=1-Math.max(0,p.life)/.5;p.mesh.scale.setScalar(.4+progress*p.radius);p.mesh.material.opacity=Math.max(0,p.life*1.8);}
+    else if(p.target?.alive){const destination=p.target.mesh.position.clone().add(new THREE.Vector3(0,1,0)),delta=destination.sub(p.mesh.position),dist=delta.length();if(dist<.65){damageEnemy(p.target,p.damage);p.life=0;}else p.mesh.position.addScaledVector(delta.normalize(),p.speed*dt);}
+    else p.life=0;
+    if(p.life<=0){scene.remove(p.mesh);p.mesh.geometry.dispose();p.mesh.material.dispose();projectiles.splice(i,1);}
+  }
+  if(performance.now()-lastHudUpdate>100){updateCombatHud();lastHudUpdate=performance.now();}
+}
+function updateCombatHud(){
+  document.querySelector('#playerHpBar').style.width=`${playerState.hp/playerState.maxHp*100}%`;
+  document.querySelector('#playerManaBar').style.width=`${playerState.mana/playerState.maxMana*100}%`;
+  const target=selectedEnemy?.alive?selectedEnemy:null;
+  document.querySelector('#targetName').textContent=target?target.name.toUpperCase():'SIN OBJETIVO';
+  document.querySelector('#targetHpBar').style.width=target?`${target.hp/target.maxHp*100}%`:'0%';
+  document.querySelector('#playerStats').textContent=`${Math.ceil(playerState.hp)} HP · ${Math.floor(playerState.mana)} MANÁ · ${playerState.gold} ORO`;
+  const status=document.querySelector('#combatStatus');status.classList.toggle('has-target',!!target);
+}
+
 function bindControls() {
   const canvas=renderer.domElement;
   let down=null;
@@ -132,6 +227,8 @@ function bindControls() {
     if(Math.hypot(e.clientX-start.x,e.clientY-start.y)>12 || performance.now()-start.time>650)return;
     pointer.x=(e.clientX/innerWidth)*2-1; pointer.y=-(e.clientY/innerHeight)*2+1;
     raycaster.setFromCamera(pointer,camera);
+    const hitEnemies=raycaster.intersectObjects(enemies.filter(enemy=>enemy.alive).map(enemy=>enemy.mesh),true);
+    if(hitEnemies.length){selectedEnemy=hitEnemies[0].object.userData.enemy||hitEnemies[0].object.parent?.userData.enemy;showToast(selectedEnemy?.name||'OBJETIVO SELECCIONADO');return;}
     const point=new THREE.Vector3();
     if(raycaster.ray.intersectPlane(groundPlane,point)) setDestination(point.x,point.z);
   });
@@ -144,6 +241,15 @@ function bindControls() {
   document.querySelector('#brandButton').addEventListener('click',()=>{isFollowing=true;showToast('ASTRAL ARENA · CAMPO DE ENTRENAMIENTO');});
   const qualityBtn=document.querySelector('#qualityBtn');
   qualityBtn.addEventListener('click',()=>setQuality(quality==='medium'?'high':quality==='high'?'low':'medium'));
+  const attackButton=document.querySelector('#attackBtn');
+  attackButton.addEventListener('pointerdown',e=>{attackHeld=true;attackTimer=0;attackButton.setPointerCapture(e.pointerId);e.preventDefault();});
+  const stopAttack=()=>{attackHeld=false;};
+  attackButton.addEventListener('pointerup',stopAttack);attackButton.addEventListener('pointercancel',stopAttack);attackButton.addEventListener('pointerleave',e=>{if(e.buttons===0)stopAttack();});
+  attackButton.addEventListener('click',()=>{if(!attackHeld)attack();});
+  document.querySelector('#skillQ').addEventListener('click',()=>castSkill('q'));
+  document.querySelector('#skillE').addEventListener('click',()=>castSkill('e'));
+  document.querySelector('#skillR').addEventListener('click',()=>castSkill('r'));
+  window.addEventListener('keydown',e=>{if(e.repeat)return;if(e.code==='KeyQ')castSkill('q');if(e.code==='KeyE')castSkill('e');if(e.code==='KeyR')castSkill('r');if(e.code==='Space'){e.preventDefault();attack();}});
   bindJoystick();
 }
 
@@ -215,6 +321,7 @@ function animate(now) {
   requestAnimationFrame(animate);
   const dt=Math.min((now-lastFrame)/1000,.04);lastFrame=now;
   movePlayer(dt,now);
+  updateCombat(dt);
   const desired=new THREE.Vector3(player.position.x+cameraOffset.x,player.position.y+cameraOffset.y,player.position.z+cameraOffset.z);
   camera.position.lerp(desired,1-Math.exp(-dt*4.4));
   camera.lookAt(player.position.x,player.position.y+.4,player.position.z);
