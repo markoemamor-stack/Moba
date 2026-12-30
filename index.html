@@ -14,6 +14,11 @@
   <main id="game-shell">
     <div id="viewport" aria-label="Campo de entrenamiento 3D">
       <div id="loading"><span class="loading-mark">✦</span><b>ASTRAL ARENA</b><small>Preparando el campo…</small></div>
+      <section id="championSelect" class="champion-select" aria-label="Selección de campeón">
+        <div class="select-head"><span>ASTRAL ARENA</span><b>ELIGE TU CAMPEÓN</b><small>Partida local 5v5 · bots aliados y rivales</small></div>
+        <div id="championGrid" class="champion-grid"></div>
+        <button id="lockChampion" class="lock-button">CONFIRMAR CAMPEÓN</button>
+      </section>
       <div class="vignette"></div>
       <header class="topbar">
         <button class="brand-chip" id="brandButton" title="Volver a enfocar al héroe"><span class="brand-star">✦</span><span><b>ASTRAL</b><small>ARENA</small></span></button>
@@ -47,6 +52,7 @@
         <button id="skillR" class="combat-button ultimate-button" aria-label="Nova del alba (R)"><span>R</span><small>NOVA</small><i></i></button>
       </div>
       <div class="toast" id="toast" role="status"></div>
+      <section id="matchRestart" class="match-restart" role="dialog" aria-modal="true" aria-labelledby="resultTitle"><b id="resultTitle">FIN DE PARTIDA</b><small id="resultText">La partida local ha terminado.</small><button id="restartMatch">VOLVER A SELECCIÓN</button></section>
       <footer class="build-stamp"><span>AA</span> PROTOTIPO JUGABLE <i>·</i> ANDROID READY</footer>
     </div>
     <div id="fatal" hidden></div>
