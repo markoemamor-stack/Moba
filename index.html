@@ -23,9 +23,10 @@
       <section class="hero-card">
         <div class="hero-avatar"><span>✧</span></div>
         <div class="hero-info"><b>LYRA</b><small>VIGÍA DEL ALBA <i>·</i> TIRADORA</small></div>
-        <div class="hero-level"><small>NIVEL</small><b>01</b></div>
-        <div class="hero-bars"><div class="bar hp"><i></i></div><div class="bar mana"><i></i></div></div>
+        <div class="hero-level"><small>NIVEL</small><b id="heroLevel">01</b></div>
+        <div class="hero-bars"><div class="bar hp"><i id="playerHpBar"></i></div><div class="bar mana"><i id="playerManaBar"></i></div></div>
       </section>
+      <div class="combat-status" id="combatStatus" aria-live="polite"><b id="targetName">SIN OBJETIVO</b><span><i id="targetHpBar"></i></span><small id="playerStats">1000 HP · 500 MANÁ · 0 ORO</small></div>
       <div class="map-label label-north">BOSQUE DE LOS ANTIGUOS</div>
       <div class="map-label label-mid">RÍO ASTRAL</div>
       <div class="map-label label-base">BASTIÓN DEL ALBA</div>
@@ -36,6 +37,12 @@
       <button id="recenter" class="recenter-button" aria-label="Centrar cámara" title="Centrar cámara"><span>◎</span><small>CENTRAR</small></button>
       <div id="joystick" class="joystick" aria-label="Joystick de movimiento"><div class="joy-ring"><div class="joy-knob"></div></div></div>
       <div class="mobile-tip">DESLIZA PARA MOVER</div>
+      <div class="combat-controls" aria-label="Controles de combate">
+        <button id="attackBtn" class="combat-button attack-button" aria-label="Mantén para ataque básico"><span>➤</span><small>ATACAR</small></button>
+        <button id="skillQ" class="combat-button skill-button" aria-label="Flecha astral (Q)"><span>Q</span><small>FLECHA</small><i></i></button>
+        <button id="skillE" class="combat-button skill-button" aria-label="Lluvia de estrellas (E)"><span>E</span><small>LLUVIA</small><i></i></button>
+        <button id="skillR" class="combat-button ultimate-button" aria-label="Nova del alba (R)"><span>R</span><small>NOVA</small><i></i></button>
+      </div>
       <div class="toast" id="toast" role="status"></div>
       <footer class="build-stamp"><span>AA</span> PROTOTIPO JUGABLE <i>·</i> ANDROID READY</footer>
     </div>
