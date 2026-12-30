@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#101a25">
+  <title>Astral Arena — Campo de entrenamiento</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="game-shell">
+    <div id="viewport" aria-label="Campo de entrenamiento 3D">
+      <div id="loading"><span class="loading-mark">✦</span><b>ASTRAL ARENA</b><small>Preparando el campo…</small></div>
+      <div class="vignette"></div>
+      <header class="topbar">
+        <button class="brand-chip" id="brandButton" title="Volver a enfocar al héroe"><span class="brand-star">✦</span><span><b>ASTRAL</b><small>ARENA</small></span></button>
+        <div class="phase-tag"><i></i> CAMPO DE ENTRENAMIENTO <span>· FASE 01</span></div>
+        <div class="top-actions"><span class="perf"><i></i><b id="fps">--</b> FPS</span><button id="qualityBtn" class="icon-button" title="Cambiar calidad gráfica" aria-label="Cambiar calidad gráfica">◈</button></div>
+      </header>
+      <section class="hero-card">
+        <div class="hero-avatar"><span>✧</span></div>
+        <div class="hero-info"><b>LYRA</b><small>VIGÍA DEL ALBA <i>·</i> TIRADORA</small></div>
+        <div class="hero-level"><small>NIVEL</small><b>01</b></div>
+        <div class="hero-bars"><div class="bar hp"><i></i></div><div class="bar mana"><i></i></div></div>
+      </section>
+      <div class="map-label label-north">BOSQUE DE LOS ANTIGUOS</div>
+      <div class="map-label label-mid">RÍO ASTRAL</div>
+      <div class="map-label label-base">BASTIÓN DEL ALBA</div>
+      <div class="objective-pill"><span class="objective-gem">◆</span><span><b>Exploración libre</b><small>El campo aguarda, guardiana.</small></span></div>
+      <aside class="minimap-wrap"><div class="minimap-title">CAMPO DE BATALLA <span>N</span></div><canvas id="minimap" width="180" height="130"></canvas><div class="map-legend"><i></i> Tú <span>·</span> <b>3 carriles</b></div></aside>
+      <div class="center-hint" id="centerHint"><span>✦</span> Toca el terreno para moverte</div>
+      <div class="controls-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>mover</span><span class="hint-divider">·</span><span>clic en el terreno</span></div>
+      <button id="recenter" class="recenter-button" aria-label="Centrar cámara" title="Centrar cámara"><span>◎</span><small>CENTRAR</small></button>
+      <div id="joystick" class="joystick" aria-label="Joystick de movimiento"><div class="joy-ring"><div class="joy-knob"></div></div></div>
+      <div class="mobile-tip">DESLIZA PARA MOVER</div>
+      <div class="toast" id="toast" role="status"></div>
+      <footer class="build-stamp"><span>AA</span> PROTOTIPO JUGABLE <i>·</i> ANDROID READY</footer>
+    </div>
+    <div id="fatal" hidden></div>
+  </main>
+  <script type="module" src="game.js"></script>
+</body>
+</html>
