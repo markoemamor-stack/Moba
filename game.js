@@ -5,8 +5,16 @@ const minimap=document.querySelector('#minimap'),mapCtx=minimap.getContext('2d')
 const isMobile=matchMedia('(pointer: coarse)').matches||innerWidth<700;
 let renderer,scene,camera,player,playerRing,destinationMarker,quality='medium',moveTarget=null,isFollowing=true;
 let enemies=[],minions=[],towers=[],structures=[],selectedEnemy=null,selectedTarget=null,projectiles=[],attackHeld=false,attackTimer=0,skillCooldowns={q:0,e:0,r:0};
-let waveTimer=0,waveNumber=1,matchObjective='Destruye el núcleo rojo',matchEnded=false;
-const playerState={hp:1000,maxHp:1000,mana:500,maxMana:500,gold:0,xp:0,level:1,respawn:0};
+let waveTimer=0,waveNumber=1,matchObjective='Destruye el núcleo rojo',matchEnded=false,matchStarted=false;
+const champions=[
+ {id:'lyra',name:'Lyra',title:'Vigía del alba',role:'Tiradora',icon:'🏹',a:'#c6aa67',b:'#334b49',hp:1000,mana:500,damage:1,range:1,speed:1,skill:'Flecha astral'},
+ {id:'brakk',name:'Brakk',title:'Baluarte de piedra',role:'Tanque',icon:'🛡️',a:'#89928b',b:'#35403d',hp:1450,mana:390,damage:.82,range:.82,speed:.88,skill:'Impacto sísmico'},
+ {id:'nyx',name:'Nyx',title:'Tejedora del vacío',role:'Maga',icon:'🔮',a:'#9b80c3',b:'#47375e',hp:850,mana:720,damage:1.28,range:1.16,speed:.98,skill:'Orbe astral'},
+ {id:'kael',name:'Kael',title:'Espada errante',role:'Luchador',icon:'⚔️',a:'#cb765e',b:'#623b39',hp:1150,mana:460,damage:1.12,range:.9,speed:1.08,skill:'Corte creciente'},
+ {id:'sylvi',name:'Sylvi',title:'Guardiana del brote',role:'Apoyo',icon:'🌿',a:'#83b77e',b:'#385847',hp:1050,mana:650,damage:.9,range:1.02,speed:1.04,skill:'Raíces vivas'}
+];
+let selectedChampion=champions[0],allyBots=[];
+const playerState={hp:1000,maxHp:1000,mana:500,maxMana:500,gold:0,xp:0,level:1,respawn:0,damage:1,range:1,speed:1};
 let cameraOffset=new THREE.Vector3(39,57,39),lastFrame=performance.now(),fpsTime=0,fpsFrames=0,lastMapDraw=0,lastHudUpdate=0,currentFps=0;
 const keys=new Set(),raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();
 const groundPlane=new THREE.Plane(new THREE.Vector3(0,1,0),0),mapBounds={minX:-54,maxX:54,minZ:-43,maxZ:43};
@@ -19,9 +27,9 @@ const materials={
  gold:mat('#d4bd79',.55,{metalness:.18}),blue:mat('#67bed0',.38,{emissive:'#164856',emissiveIntensity:.5}),red:mat('#cf7764',.42,{emissive:'#4b1914',emissiveIntensity:.4})
 };
 try{
- init();buildWorld();player=buildHero();scene.add(player);player.position.set(-37,0,29);
+ init();buildWorld();player=buildHero(selectedChampion);scene.add(player);player.position.set(-37,0,29);
  playerRing=makeRing(1.18,.055,0xead493,.78);playerRing.position.y=.07;player.add(playerRing);
- destinationMarker=makeDestination();scene.add(destinationMarker);buildEnemies();buildStructures();spawnWave();bindControls();resize();
+ destinationMarker=makeDestination();scene.add(destinationMarker);buildEnemies();buildStructures();setupChampionSelect();bindControls();resize();
  window.addEventListener('resize',resize,{passive:true});requestAnimationFrame(animate);
  camera.position.set(player.position.x+cameraOffset.x,cameraOffset.y,player.position.z+cameraOffset.z);camera.lookAt(player.position.x,.4,player.position.z);
  setTimeout(()=>loading.classList.add('hidden'),450);setTimeout(()=>loading.remove(),1100);
@@ -93,10 +101,10 @@ function createRocks(){const items=[];for(let i=0;i<90;i++){const x=rand(-53,53)
 function addShrine(x,z){const g=new THREE.Group();g.position.set(x,0,z);const base=new THREE.Mesh(new THREE.CylinderGeometry(2.7,3.1,.55,7),materials.stone);base.position.y=.18;g.add(base);const ring=new THREE.Mesh(new THREE.TorusGeometry(1.6,.1,5,20),materials.gold);ring.rotation.x=Math.PI/2;ring.position.y=1.8;g.add(ring);const gem=new THREE.Mesh(new THREE.OctahedronGeometry(.75),materials.blue);gem.position.y=1.8;gem.scale.y=1.4;g.add(gem);scene.add(g);}
 function nearLane(x,z,margin){return world.lanes.some(points=>{for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i],dx=b.x-a.x,dz=b.z-a.z,t=THREE.MathUtils.clamp(((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz||1),0,1);if(Math.hypot(x-a.x-t*dx,z-a.z-t*dz)<margin)return true;}return false;});}
 
-function buildHero() {
+function buildHero(champion=selectedChampion) {
   const hero = new THREE.Group();
   const body = new THREE.Group(); hero.add(body); hero.userData.body = body;
-  const cloth = mat('#d8c17e'), darkCloth = mat('#314e4d'), skin = mat('#dfbd98'), leather = mat('#805c44'), hair = mat('#293b3b');
+  const cloth = mat(champion?.a||'#d8c17e'), darkCloth = mat(champion?.b||'#314e4d'), skin = mat('#dfbd98'), leather = mat(champion?.b||'#805c44'), hair = mat('#293b3b');
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(.55,.88,3,7), cloth); torso.position.y=1.52; body.add(torso);
   const chest = new THREE.Mesh(new THREE.BoxGeometry(.82,.48,.63), darkCloth); chest.position.set(0,1.65,.04); chest.rotation.x=-.1; body.add(chest);
   const head = new THREE.Mesh(new THREE.SphereGeometry(.39,9,7), skin); head.position.y=2.48; body.add(head);
@@ -133,6 +141,44 @@ function makeHealthBar(team){
   const fill=new THREE.Mesh(new THREE.BoxGeometry(1.04,.075,.07),new THREE.MeshBasicMaterial({color:team?'#63c7d5':'#df745f'}));fill.position.set(0,2.15,.045);
   return {back,fill};
 }
+function setupChampionSelect(){
+  const grid=document.querySelector('#championGrid');
+  grid.innerHTML=champions.map(c=>`<button class="champion-card${c.id===selectedChampion.id?' selected':''}" data-champion="${c.id}" aria-pressed="${c.id===selectedChampion.id}"><span class="champion-icon" style="--champion-a:${c.a};--champion-b:${c.b}">${c.icon}</span><b>${c.name}</b><small>${c.title}</small><small>${c.role} · ${c.skill}</small></button>`).join('');
+  grid.addEventListener('click',e=>{const card=e.target.closest('[data-champion]');if(!card)return;selectedChampion=champions.find(c=>c.id===card.dataset.champion)||champions[0];grid.querySelectorAll('.champion-card').forEach(el=>{const active=el===card;el.classList.toggle('selected',active);el.setAttribute('aria-pressed',String(active));});});
+  document.querySelector('#lockChampion').addEventListener('click',startMatch);
+  document.querySelector('#restartMatch').addEventListener('click',resetToLobby);
+  document.querySelector('#championSelect').classList.remove('hidden');
+  updateCombatHud();
+}
+function applyChampion(champion){
+  selectedChampion=champion;playerState.maxHp=champion.hp;playerState.hp=champion.hp;playerState.maxMana=champion.mana;playerState.mana=champion.mana;playerState.damage=champion.damage;playerState.range=champion.range;playerState.speed=champion.speed;playerState.respawn=0;
+  const position=player.position.clone();scene.remove(player);player=buildHero(champion);player.position.copy(position);scene.add(player);playerRing=makeRing(1.18,.055,0xead493,.78);playerRing.position.y=.07;player.add(playerRing);
+  const card=document.querySelector('.hero-card');card.setAttribute('aria-label',`Estado de ${champion.name}`);card.querySelector('.hero-avatar span').textContent=champion.icon;card.querySelector('.hero-info b').textContent=champion.name.toUpperCase();card.querySelector('.hero-info small').innerHTML=`${champion.title.toUpperCase()} <i>·</i> ${champion.role.toUpperCase()}`;
+  document.querySelector('#skillQ').setAttribute('aria-label',`${champion.skill} (Q)`);document.querySelector('#skillE').setAttribute('aria-label',`${champion.name}: habilidad E`);document.querySelector('#skillR').setAttribute('aria-label',`${champion.name}: definitiva R`);
+}
+function startMatch(){
+  resetMatchWorld();applyChampion(selectedChampion);matchStarted=true;matchEnded=false;waveNumber=1;waveTimer=0;matchObjective='Destruye el núcleo rojo';
+  document.querySelector('#championSelect').classList.add('hidden');document.querySelector('#matchRestart').classList.remove('show');
+  createAllyBots();spawnWave();showToast(`PARTIDA LOCAL 5v5 · ${selectedChampion.name.toUpperCase()}`);updateCombatHud();
+}
+function resetMatchWorld(){
+  for(const unit of minions){scene.remove(unit.mesh);}minions=[];
+  for(const bot of allyBots){scene.remove(bot.mesh);}allyBots=[];
+  projectiles.forEach(p=>scene.remove(p.mesh));projectiles=[];
+  for(const enemy of enemies){enemy.alive=true;enemy.hp=enemy.maxHp;enemy.respawn=0;enemy.aggro=false;enemy.mesh.visible=true;enemy.mesh.position.set(enemy.homeX,0,enemy.homeZ);enemy.fill.scale.x=1;enemy.fill.position.x=0;}
+  for(const structure of structures){structure.alive=true;structure.hp=structure.maxHp;structure.mesh.visible=true;if(structure.fill){structure.fill.scale.x=1;structure.fill.position.x=0;}}
+  player.position.set(-37,0,29);moveTarget=null;selectedEnemy=null;selectedTarget=null;attackHeld=false;attackTimer=0;skillCooldowns={q:0,e:0,r:0};Object.keys(skillCooldowns).forEach(k=>{const b=document.querySelector(`#skill${k.toUpperCase()}`);b.classList.remove('cooldown','cast');b.querySelector('i').textContent='';});
+  playerState.gold=0;playerState.xp=0;playerState.level=1;playerState.respawn=0;playerState.damage=selectedChampion.damage;playerState.range=selectedChampion.range;playerState.speed=selectedChampion.speed;playerState.maxHp=selectedChampion.hp;playerState.hp=selectedChampion.hp;playerState.maxMana=selectedChampion.mana;playerState.mana=selectedChampion.mana;
+  document.querySelector('#heroLevel').textContent='01';
+}
+function resetToLobby(){
+  document.querySelector('#matchRestart').classList.remove('show');document.querySelector('#championSelect').classList.remove('hidden');matchEnded=false;matchStarted=false;waveNumber=1;waveTimer=0;resetMatchWorld();matchObjective='Destruye el núcleo rojo';updateCombatHud();
+}
+function createAllyBots(){
+  allyBots.forEach(bot=>scene.remove(bot.mesh));allyBots=[];
+  const roster=champions.filter(c=>c.id!==selectedChampion.id),positions=[[-41,26],[-43,31],[-39,34],[-34,31]];
+  roster.slice(0,4).forEach((champion,i)=>{const mesh=buildHero(champion);mesh.position.set(positions[i][0],0,positions[i][1]);scene.add(mesh);const bot={kind:'hero',team:true,name:champion.name,champion,mesh,hp:champion.hp,maxHp:champion.hp,alive:true,respawn:0,attack:rand(.1,.8),homeX:positions[i][0],homeZ:positions[i][1],fill:null};allyBots.push(bot);});
+}
 function buildMinion(team,lane,offset){
   const root=new THREE.Group();const teamMat=team?materials.blue:materials.red;
   const body=new THREE.Mesh(new THREE.CapsuleGeometry(.28,.48,2,6),teamMat);body.position.y=.78;root.add(body);
@@ -145,10 +191,10 @@ function buildMinion(team,lane,offset){
   root.userData.unit=unit;root.traverse(o=>{o.userData.unit=unit});minions.push(unit);scene.add(root);
 }
 function spawnWave(){
-  if(minions.filter(m=>m.alive).length>0)return;
+  if(!matchStarted||matchEnded)return;
   for(let lane=0;lane<3;lane++)for(let i=0;i<3;i++){buildMinion(true,lane,i);buildMinion(false,lane,i);}
   waveTimer=28;waveNumber++;
-  document.querySelector('#matchStatus').textContent=`Oleada ${waveNumber-1} · 6 unidades por carril`;
+  document.querySelector('#matchStatus').textContent=`Oleada ${waveNumber-1} · 3 unidades por equipo y carril`;
 }
 function buildStructures(){
   const towerPositions=[[-29,19,true],[29,-19,false]];
@@ -165,17 +211,44 @@ function buildStructures(){
   }
 }
 function updateMinions(dt){
-  waveTimer-=dt;if(waveTimer<=0){spawnWave();waveTimer=28;}
+  waveTimer-=dt;if(waveTimer<=0)spawnWave();
   for(const unit of minions){
-    if(!unit.alive){unit.respawn-=dt;if(unit.respawn<=0){unit.hp=unit.maxHp;unit.alive=true;unit.mesh.visible=true;unit.progress=unit.team?0:1;unit.fill.scale.x=1;unit.fill.position.x=0;}continue;}
+    if(!unit.alive)continue;
     const points=world.lanes[unit.lane];unit.progress=THREE.MathUtils.clamp(unit.progress+(unit.team?1:-1)*.022*dt,0,1);
-    let nearest=null,best=5.5;
-    for(const other of minions){if(!other.alive||other.team===unit.team)continue;const d=unit.mesh.position.distanceTo(other.mesh.position);if(d<best){best=d;nearest=other;}}
-    if(nearest){unit.attack-=dt;if(best>1.25)moveUnitToward(unit,nearest.mesh.position,1.55,dt);else if(unit.attack<=0){damageMinion(nearest,22);unit.attack=1.05;}}
-    else moveUnitToward(unit,points[Math.round(unit.progress*(points.length-1))],1.45,dt);
+    const nearest=nearestOpponent(unit.mesh.position,unit.team,6.5);
+    if(nearest){
+      const distance=unit.mesh.position.distanceTo(nearest.mesh.position);unit.attack-=dt;
+      if(distance>1.8)moveUnitToward(unit,nearest.mesh.position,1.55,dt);
+      else if(unit.attack<=0){damageHeroOrUnit(nearest,22);unit.attack=1.05;}
+    }else moveUnitToward(unit,points[Math.round(unit.progress*(points.length-1))],1.45,dt);
   }
 }
 function moveUnitToward(unit,target,speed,dt){const dx=target.x-unit.mesh.position.x,dz=target.z-unit.mesh.position.z,d=Math.hypot(dx,dz);if(d>.18){unit.mesh.position.x+=dx/(d||1)*speed*dt;unit.mesh.position.z+=dz/(d||1)*speed*dt;unit.mesh.rotation.y=Math.atan2(dx,dz);}}
+function damageHeroOrUnit(target,amount){
+  if(!target?.alive)return;
+  if(target.kind==='tower'||target.kind==='base'){damageCombatTarget(target,amount);return;}
+  if(target.kind==='player'){damagePlayer(amount);return;}
+  if(target.kind==='hero'){
+    target.hp=Math.max(0,target.hp-amount);
+    if(target.fill){target.fill.scale.x=Math.max(.001,target.hp/target.maxHp);target.fill.position.x=-(1-target.hp/target.maxHp)*.52;}
+    if(target.hp===0){target.alive=false;target.respawn=12;target.mesh.visible=false;}
+  }else if(target.team===true||target.team===false)damageMinion(target,amount);
+}
+function damagePlayer(amount){
+  if(!matchStarted||matchEnded||playerState.respawn>0)return;
+  playerState.hp=Math.max(0,playerState.hp-amount);
+  if(playerState.hp===0){playerState.respawn=5;moveTarget=null;player.position.set(-37,0,29);playerState.hp=playerState.maxHp;playerState.mana=playerState.maxMana;showToast('HAS CAÍDO · REAPARECES EN LA BASE');}
+}
+function updateHeroBots(dt){
+  for(const bot of allyBots){
+    if(!bot.alive){bot.respawn-=dt;if(bot.respawn<=0){bot.hp=bot.maxHp;bot.alive=true;bot.mesh.visible=true;bot.mesh.position.set(bot.homeX,0,bot.homeZ);}continue;}
+    const target=nearestOpponent(bot.mesh.position,true,16);
+    if(!target){const path=new THREE.Vector3(30+(bot.homeX+37)*.12,0,-20+(bot.homeZ-29)*.12);moveUnitToward({mesh:bot.mesh},path,2.15*bot.champion.speed,dt);continue;}
+    bot.attack-=dt;const d=bot.mesh.position.distanceTo(target.mesh.position);
+    if(d>4.5*bot.champion.range){moveUnitToward({mesh:bot.mesh},target.mesh.position,2.25*bot.champion.speed,dt);}
+    else if(bot.attack<=0){damageHeroOrUnit(target,34*bot.champion.damage);bot.attack=1.18;}
+  }
+}
 function damageMinion(unit,amount){if(!unit?.alive)return;unit.hp=Math.max(0,unit.hp-amount);unit.fill.scale.x=Math.max(.001,unit.hp/unit.maxHp);unit.fill.position.x=-(1-unit.hp/unit.maxHp)*.52;if(unit.hp===0){unit.alive=false;unit.respawn=18;unit.mesh.visible=false;if(unit.team===false){playerState.gold+=18;playerState.xp+=28;checkLevel();}}}
 function buildEnemies(){
   const camps=[[-28,22],[-18,10],[-8,1],[7,-5],[22,-16]];
@@ -189,16 +262,29 @@ function buildEnemies(){
     const ring=makeRing(.92,.055,0xd3695c,.85);ring.position.y=.05;root.add(ring);
     const back=new THREE.Mesh(new THREE.BoxGeometry(1.25,.13,.06),new THREE.MeshBasicMaterial({color:0x291c1c}));back.position.set(0,2.95,0);root.add(back);
     const fill=new THREE.Mesh(new THREE.BoxGeometry(1.17,.075,.07),new THREE.MeshBasicMaterial({color:0xe86d5a}));fill.position.set(0,2.95,.045);root.add(fill);
-    const enemy={name:['Caminante umbrío','Guardia carmesí','Acechador astral','Vigía del eclipse','Coloso errante'][i],mesh:root,hp:620,maxHp:620,alive:true,respawn:0,attack:0,fill,x,z,homeX:x,homeZ:z,aggro:false};
+    const enemy={kind:'hero',team:false,name:['Caminante umbrío','Guardia carmesí','Acechador astral','Vigía del eclipse','Coloso errante'][i],mesh:root,hp:620,maxHp:620,alive:true,respawn:0,attack:0,fill,x,z,homeX:x,homeZ:z,aggro:false};
     root.userData.enemy=enemy;root.traverse(o=>{o.userData.enemy=enemy;});enemies.push(enemy);scene.add(root);
   });
+}
+function canAttackStructure(structure,attackingTeam){
+  if(!structure?.alive||structure.team===attackingTeam)return false;
+  if(structure.kind==='base'&&towers.some(tower=>tower.team===structure.team&&tower.alive))return false;
+  return true;
 }
 function nearestCombatTarget(maxDistance=Infinity){
   let result=null,best=maxDistance;
   for(const enemy of enemies){if(!enemy.alive)continue;const d=player.position.distanceTo(enemy.mesh.position);if(d<best){best=d;result=enemy;}}
   for(const unit of minions){if(!unit.alive||unit.team!==false)continue;const d=player.position.distanceTo(unit.mesh.position);if(d<best){best=d;result=unit;}}
-  for(const structure of structures){if(!structure.alive||structure.team!==false)continue;const pos=structure.mesh?.position||structure.position;if(pos){const d=player.position.distanceTo(pos);if(d<best&&structure.kind==='tower'){best=d;result=structure;}}}
+  for(const structure of structures){if(!canAttackStructure(structure,true))continue;const d=player.position.distanceTo(structure.mesh.position);if(d<best){best=d;result=structure;}}
   return result;
+}
+function nearestOpponent(position,team,maxDistance=Infinity){
+  let target=null,best=maxDistance;
+  const candidates=team?enemies.concat(minions.filter(u=>!u.team)):allyBots.concat(minions.filter(u=>u.team));
+  for(const unit of candidates){if(!unit.alive)continue;const d=position.distanceTo(unit.mesh.position);if(d<best){best=d;target=unit;}}
+  for(const structure of structures){if(!canAttackStructure(structure,team))continue;const d=position.distanceTo(structure.mesh.position);if(d<best){best=d;target=structure;}}
+  if(!team&&matchStarted&&playerState.respawn<=0){const d=position.distanceTo(player.position);if(d<best){best=d;target={kind:'player',team:true,mesh:player,hp:playerState.hp,maxHp:playerState.maxHp,alive:true};}}
+  return target;
 }
 function nearestEnemy(maxDistance=Infinity){
   let result=null,best=maxDistance;
@@ -213,17 +299,33 @@ function damageEnemy(enemy,amount){
 }
 function damageCombatTarget(target,amount){
   if(!target?.alive)return;
-  if(target.kind){
-    if(target.kind==='base'&&!target.team){const enemyTowers=towers.filter(t=>t.alive&&t.team===false);if(enemyTowers.length>0){showToast(`NUCLEO BLOQUEADO · DERRIBA UNA TORRE (${enemyTowers.length} restantes)`);return;}}
-    target.hp=Math.max(0,target.hp-amount);if(target.fill){target.fill.scale.x=Math.max(.001,target.hp/target.maxHp);target.fill.position.x=-(1-target.hp/target.maxHp)*(target.kind==='base'?2.41:.86);}
-    if(target.hp===0){target.alive=false;target.mesh.visible=false;selectedTarget=null;playerState.gold+=target.kind==='base'?500:180;showToast(target.kind==='base'?'¡VICTORIA! NÚCLEO ROJO DESTRUIDO':`${target.name} DESTRUIDA · +180 ORO`);if(target.kind==='base'&&target.team===false){endMatch(true);}}
-  }else if(target.team===undefined){damageEnemy(target,amount);}
-  else if(target.team===false){damageMinion(target,amount);}
+  if(target.kind==='tower'||target.kind==='base'){
+    if(target.kind==='base'&&towers.some(tower=>tower.team===target.team&&tower.alive)){
+      showToast(`NÚCLEO BLOQUEADO · DERRIBA LA TORRE ${target.team?'ALIADA':'ENEMIGA'}`);
+      return;
+    }
+    target.hp=Math.max(0,target.hp-amount);
+    if(target.fill){target.fill.scale.x=Math.max(.001,target.hp/target.maxHp);target.fill.position.x=-(1-target.hp/target.maxHp)*(target.kind==='base'?2.41:.86);}
+    if(target.hp===0){
+      target.alive=false;target.mesh.visible=false;selectedTarget=null;playerState.gold+=target.kind==='base'?500:180;
+      showToast(target.kind==='base'?(target.team?'¡DERROTA! NÚCLEO DEL ALBA DESTRUIDO':'¡VICTORIA! NÚCLEO ROJO DESTRUIDO'):`${target.name} DESTRUIDA · +180 ORO`);
+      if(target.kind==='base')endMatch(!target.team);
+    }
+    return;
+  }
+  if(target.kind==='player'){damagePlayer(amount);return;}
+  if(target.kind==='hero'){
+    if(enemies.includes(target))damageEnemy(target,amount);
+    else damageHeroOrUnit(target,amount);
+    return;
+  }
+  if(target.team===false)damageMinion(target,amount);
 }
 function endMatch(victory){
-  matchEnded=true;attackHeld=false;moveTarget=null;
+  if(matchEnded)return;matchEnded=true;matchStarted=false;attackHeld=false;moveTarget=null;
   matchObjective=victory?'Victoria: núcleo rojo destruido':'Derrota: núcleo del alba destruido';
   showToast(matchObjective);document.querySelector('#matchStatus').textContent=matchObjective;
+  const modal=document.querySelector('#matchRestart');modal.querySelector('#resultTitle').textContent=victory?'¡VICTORIA!':'DERROTA';modal.querySelector('#resultText').textContent=matchObjective;modal.classList.add('show');
 }
 function checkLevel(){const threshold=playerState.level*180;if(playerState.xp>=threshold&&playerState.level<18){playerState.xp-=threshold;playerState.level++;playerState.maxHp+=75;playerState.maxMana+=30;playerState.hp=Math.min(playerState.maxHp,playerState.hp+150);playerState.mana=Math.min(playerState.maxMana,playerState.mana+80);document.querySelector('#heroLevel').textContent=String(playerState.level).padStart(2,'0');showToast(`¡NIVEL ${playerState.level}! +75 VIDA MÁXIMA`);}}
 function fireProjectile(target,damage,color,speed=24){
@@ -236,15 +338,16 @@ function getSelectedCombatTarget(){
   return nearestCombatTarget(13);
 }
 function attack(){
-  if(matchEnded||playerState.respawn>0)return;
+  if(!matchStarted||matchEnded||playerState.respawn>0)return;
   const target=getSelectedCombatTarget();if(!target){showToast('ACÉRCATE A UN OBJETIVO');return;}
   selectedEnemy=target;const distance=player.position.distanceTo(target.mesh.position);
   if(distance>10){moveTarget=target.mesh.position.clone();isFollowing=true;showToast('AVANZANDO AL OBJETIVO');return;}
   fireProjectile(target,72,0xffdf9b,31);player.rotation.y=Math.atan2(target.mesh.position.x-player.position.x,target.mesh.position.z-player.position.z);
 }
 function castSkill(which){
-  if(playerState.respawn>0)return;
-  const cfg={q:{cost:55,cd:4,damage:190,name:'FLECHA ASTRAL'},e:{cost:85,cd:8,damage:150,name:'LLUVIA DE ESTRELLAS'},r:{cost:180,cd:28,damage:360,name:'NOVA DEL ALBA'}}[which];
+  if(!matchStarted||matchEnded){if(matchEnded)showToast(matchObjective);return;}if(playerState.respawn>0)return;
+  const baseDamage={q:190,e:150,r:360}[which],championNames={lyra:'FLECHA ASTRAL',brakk:'IMPACTO SÍSMICO',nyx:'ORBE ASTRAL',kael:'CORTE CRECIENTE',sylvi:'RAÍCES VIVAS'};
+  const cfg={q:{cost:55,cd:4,damage:baseDamage*playerState.damage,name:championNames[selectedChampion.id]},e:{cost:85,cd:8,damage:(baseDamage*.79)*playerState.damage,name:which==='e'?selectedChampion.skill:'HABILIDAD'},r:{cost:180,cd:28,damage:baseDamage*1.0*playerState.damage,name:selectedChampion.id==='lyra'?'NOVA DEL ALBA':selectedChampion.skill}}[which];
   if(skillCooldowns[which]>0){showToast(`RECARGANDO ${Math.ceil(skillCooldowns[which])} S`);return;}
   if(playerState.mana<cfg.cost){showToast('MANÁ INSUFICIENTE');return;}
   if(matchEnded){showToast(matchObjective);return;}
@@ -272,14 +375,18 @@ function updateCombat(dt){
   playerState.mana=Math.min(playerState.maxMana,playerState.mana+8*dt);
   updateMinions(dt);
   if(attackHeld){attackTimer-=dt;if(attackTimer<=0){attack();attackTimer=.72;}}
+  updateHeroBots(dt);
   for(const enemy of enemies){
     if(!enemy.alive){enemy.respawn-=dt;if(enemy.respawn<=0){enemy.hp=enemy.maxHp;enemy.alive=true;enemy.mesh.visible=true;enemy.mesh.position.set(enemy.homeX,0,enemy.homeZ);enemy.aggro=false;}continue;}
-    const dx=player.position.x-enemy.mesh.position.x,dz=player.position.z-enemy.mesh.position.z,d=Math.hypot(dx,dz);
+    const target=nearestOpponent(enemy.mesh.position,false,18);
+    if(!target){enemy.aggro=false;continue;}
+    const tx=target.mesh.position.x,tz=target.mesh.position.z;
+    const dx=tx-enemy.mesh.position.x,dz=tz-enemy.mesh.position.z,d=Math.hypot(dx,dz);
     if(d<15)enemy.aggro=true;else if(d>23)enemy.aggro=false;
-    if(enemy.aggro){
+    if(enemy.aggro||d<12){
       enemy.attack-=dt;
-      if(d>4.2){const step=Math.min(2.7*dt,d-4.2);enemy.mesh.position.x+=dx/d*step;enemy.mesh.position.z+=dz/d*step;enemy.mesh.rotation.y=Math.atan2(dx,dz);}
-      else if(enemy.attack<=0&&playerState.respawn<=0){playerState.hp=Math.max(0,playerState.hp-48);enemy.attack=1.35;if(playerState.hp===0){playerState.respawn=5;moveTarget=null;player.position.set(-37,0,29);playerState.hp=playerState.maxHp;playerState.mana=playerState.maxMana;showToast('HAS CAÍDO · REAPARECES EN LA BASE');}}
+      if(d>4.2){const step=Math.min(2.7*dt,d-4.2);enemy.mesh.position.x+=dx/(d||1)*step;enemy.mesh.position.z+=dz/(d||1)*step;enemy.mesh.rotation.y=Math.atan2(dx,dz);}
+      else if(enemy.attack<=0){damageHeroOrUnit(target,38);enemy.attack=1.25;}
     }
   }
   for(let i=projectiles.length-1;i>=0;i--){const p=projectiles[i];p.life-=dt;
